@@ -1,0 +1,106 @@
+[tools]
+node = "20"
+go = "1.24"
+
+[env]
+NODE_ENV = "development"
+
+# ---------------------------------------------------------------------------
+# Tasks
+# ---------------------------------------------------------------------------
+
+[tasks.install]
+description = "Install all dependencies (npm + go modules)"
+run = """
+npm install
+cd operator && go mod download
+"""
+
+[tasks.db]
+description = "Push Prisma schema to the database"
+run = "npx prisma db push"
+
+[tasks.generate]
+description = "Run code generators (Prisma client)"
+run = "npx prisma generate"
+depends = ["install"]
+
+[tasks.start]
+description = "Start the Next.js dev server"
+run = "npm run dev"
+depends = ["generate"]
+
+[tasks.test]
+description = "Run all tests (TypeScript + Go)"
+run = """
+npm run test:run
+cd operator && go test ./... -p 1
+"""
+
+[tasks."test:ts"]
+description = "Run TypeScript tests only"
+run = "npm run test:run"
+
+[tasks."test:go"]
+description = "Run Go tests only"
+run = "cd operator && go test ./... -p 1"
+
+[tasks."test:watch"]
+description = "Run TypeScript tests in watch mode"
+run = "npm run test"
+
+[tasks.lint]
+description = "Lint TypeScript and Go code"
+run = """
+npm run lint
+cd operator && go vet ./...
+"""
+
+[tasks.typecheck]
+description = "Run TypeScript type checking"
+run = "npm run typecheck"
+
+[tasks.format]
+description = "Format code with Prettier"
+run = "npm run format"
+
+[tasks.stop]
+description = "Stop the Next.js dev server (port 3000)"
+run = "lsof -ti :3000 | xargs kill -9 2>/dev/null || echo 'Nothing running on port 3000'"
+
+[tasks.cleanup]
+description = "Remove build artifacts, caches, and generated files"
+run = """
+rm -rf .next node_modules/.cache
+rm -rf operator/bin operator/cover.out
+echo 'Cleanup complete'
+"""
+
+[tasks."cleanup:full"]
+description = "Full cleanup including node_modules and Go cache"
+run = """
+rm -rf .next node_modules
+rm -rf operator/bin operator/cover.out operator/vendor
+go clean -cache 2>/dev/null || true
+echo 'Full cleanup complete — run mise install to restore'
+"""
+
+[tasks."operator:build"]
+description = "Build the Go operator binary"
+run = "cd operator && make build"
+
+[tasks."operator:run"]
+description = "Run the operator locally against the configured cluster"
+run = "cd operator && make run"
+
+[tasks."db:studio"]
+description = "Open Prisma Studio"
+run = "npx prisma studio"
+
+[tasks."db:seed"]
+description = "Seed the database"
+run = "npx prisma db seed"
+
+[tasks.storybook]
+description = "Start Storybook dev server"
+run = "npm run storybook"
