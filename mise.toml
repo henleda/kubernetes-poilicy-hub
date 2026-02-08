@@ -1,9 +1,13 @@
 [tools]
 node = "20"
 go = "1.24"
+kind = "0.25"
+helm = "3"
+"cilium-cli" = "latest"
 
 [env]
 NODE_ENV = "development"
+KIND_CLUSTER_NAME = "policy-hub"
 
 # ---------------------------------------------------------------------------
 # Tasks
@@ -106,3 +110,138 @@ run = "npx prisma db seed"
 [tasks.storybook]
 description = "Start Storybook dev server"
 run = "npx storybook dev -p 6006"
+
+# ---------------------------------------------------------------------------
+# Kind cluster tasks
+# ---------------------------------------------------------------------------
+
+[tasks."kind:create"]
+description = "Create a local Kind cluster with Cilium-compatible config"
+run = """
+# Ensure a Docker-compatible runtime is available
+if docker info &>/dev/null; then
+  : # Docker (or Colima) already running
+else
+  echo "Docker not running — starting Colima via mise..."
+  mise exec lima@latest colima@latest -- colima start --vm-type vz --vz-rosetta --runtime docker --cpu 4 --memory 8 --disk 60
+fi
+
+if kind get clusters 2>/dev/null | grep -q "^${KIND_CLUSTER_NAME}$"; then
+  echo "Cluster '${KIND_CLUSTER_NAME}' already exists — skipping creation"
+else
+  kind create cluster --config kind-config.yaml --name "${KIND_CLUSTER_NAME}"
+  echo "Cluster '${KIND_CLUSTER_NAME}' created"
+fi
+"""
+
+[tasks."kind:delete"]
+description = "Delete the local Kind cluster"
+run = """
+if kind get clusters 2>/dev/null | grep -q "^${KIND_CLUSTER_NAME}$"; then
+  kind delete cluster --name "${KIND_CLUSTER_NAME}"
+  echo "Cluster '${KIND_CLUSTER_NAME}' deleted"
+else
+  echo "Cluster '${KIND_CLUSTER_NAME}' does not exist — nothing to delete"
+fi
+"""
+
+[tasks."kind:status"]
+description = "Show status of Kind cluster nodes and installed components"
+run = """
+if ! kind get clusters 2>/dev/null | grep -q "^${KIND_CLUSTER_NAME}$"; then
+  echo "Cluster '${KIND_CLUSTER_NAME}' does not exist"
+  exit 0
+fi
+
+echo "=== Nodes ==="
+kubectl get nodes -o wide 2>/dev/null || echo "  Unable to reach cluster"
+
+echo ""
+echo "=== Cilium ==="
+kubectl get pods -n kube-system -l app.kubernetes.io/name=cilium-agent 2>/dev/null \
+  | grep -v "^$" || echo "  Not installed"
+
+echo ""
+echo "=== Tetragon ==="
+kubectl get pods -n kube-system -l app.kubernetes.io/name=tetragon 2>/dev/null \
+  | grep -v "^$" || echo "  Not installed"
+
+echo ""
+echo "=== KPH Operator ==="
+kubectl get pods -n kph-system -l app.kubernetes.io/name=kph-operator 2>/dev/null \
+  | grep -v "^$" || echo "  Not installed"
+
+echo ""
+echo "=== KPH Collector ==="
+kubectl get pods -n kph-system -l app.kubernetes.io/name=kph-collector 2>/dev/null \
+  | grep -v "^$" || echo "  Not installed"
+"""
+
+[tasks."kind:reset"]
+description = "Delete and recreate the Kind cluster"
+depends = ["kind:delete", "kind:create"]
+
+[tasks."kind:install-operator"]
+description = "Install Cilium, Tetragon, CRDs, and the KPH operator into the Kind cluster"
+run = """
+set -e
+
+echo "=== Step 1/5: Install Cilium ==="
+if kubectl get ds -n kube-system cilium 2>/dev/null | grep -q cilium; then
+  echo "  Cilium already installed — skipping"
+else
+  cilium install --set routingMode=tunnel --set tunnelProtocol=vxlan --set hubble.relay.enabled=true --set hubble.ui.enabled=true
+  echo "  Waiting for Cilium to become ready..."
+  cilium status --wait
+fi
+
+echo ""
+echo "=== Step 2/5: Install Tetragon ==="
+if helm list -n kube-system 2>/dev/null | grep -q tetragon; then
+  echo "  Tetragon already installed — skipping"
+else
+  helm repo add cilium https://helm.cilium.io 2>/dev/null || true
+  helm repo update cilium
+  helm install tetragon cilium/tetragon -n kube-system --wait
+fi
+
+echo ""
+echo "=== Step 3/5: Apply CRDs ==="
+kubectl apply -f operator/config/crd/bases/
+echo "  CRDs applied"
+
+echo ""
+echo "=== Step 4/5: Build and load operator image ==="
+docker build -t policyhub/kph-agent:dev -f operator/Dockerfile operator/
+kind load docker-image policyhub/kph-agent:dev --name "${KIND_CLUSTER_NAME}"
+echo "  Image loaded into Kind"
+
+echo ""
+echo "=== Step 5/5: Install KPH operator via Helm ==="
+if helm list -n kph-system 2>/dev/null | grep -q kph-agent; then
+  helm upgrade kph-agent operator/charts/kph-agent \
+    --namespace kph-system \
+    --set global.image.registry="" \
+    --set global.image.tag=dev \
+    --set global.image.pullPolicy=Never \
+    --set agent.clusterName="${KIND_CLUSTER_NAME}" \
+    --set agent.serverUrl=http://host.docker.internal:3000 \
+    --set telemetry.tetragon.enabled=true
+  echo "  KPH operator upgraded"
+else
+  helm install kph-agent operator/charts/kph-agent \
+    --namespace kph-system \
+    --create-namespace \
+    --set global.image.registry="" \
+    --set global.image.tag=dev \
+    --set global.image.pullPolicy=Never \
+    --set agent.clusterName="${KIND_CLUSTER_NAME}" \
+    --set agent.serverUrl=http://host.docker.internal:3000 \
+    --set telemetry.tetragon.enabled=true
+  echo "  KPH operator installed"
+fi
+
+echo ""
+echo "Done! Pods will become ready once 'mise run start' is running."
+echo "Run 'mise run kind:status' to check progress."
+"""

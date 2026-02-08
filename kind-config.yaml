@@ -1,0 +1,21 @@
+# Kind cluster configuration for local Kubernetes Policy Hub development
+# Usage: kind create cluster --config kind-config.yaml --name policy-hub
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  # Disable default CNI so Cilium can be installed as the CNI
+  disableDefaultCNI: true
+  # Known CIDR for Cilium IPAM
+  podSubnet: "10.244.0.0/16"
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      # NodePort range for manual service testing
+      - containerPort: 30000
+        hostPort: 30000
+        protocol: TCP
+      - containerPort: 30001
+        hostPort: 30001
+        protocol: TCP
+  - role: worker
+  - role: worker
