@@ -27,19 +27,21 @@ depends = ["install"]
 
 [tasks.start]
 description = "Start the Next.js dev server"
-run = "npm run dev"
+run = "npx next dev"
+depends = ["generate"]
+
+[tasks.build]
+description = "Build the Next.js application"
+run = "npx next build"
 depends = ["generate"]
 
 [tasks.test]
 description = "Run all tests (TypeScript + Go)"
-run = """
-npm run test:run
-cd operator && go test ./... -p 1
-"""
+depends = ["test:ts", "test:go"]
 
 [tasks."test:ts"]
 description = "Run TypeScript tests only"
-run = "npm run test:run"
+run = "npx vitest run"
 
 [tasks."test:go"]
 description = "Run Go tests only"
@@ -47,22 +49,22 @@ run = "cd operator && go test ./... -p 1"
 
 [tasks."test:watch"]
 description = "Run TypeScript tests in watch mode"
-run = "npm run test"
+run = "npx vitest"
 
 [tasks.lint]
 description = "Lint TypeScript and Go code"
 run = """
-npm run lint
+npx next lint
 cd operator && go vet ./...
 """
 
 [tasks.typecheck]
 description = "Run TypeScript type checking"
-run = "npm run typecheck"
+run = "npx tsc --noEmit"
 
 [tasks.format]
 description = "Format code with Prettier"
-run = "npm run format"
+run = "npx prettier --write ."
 
 [tasks.stop]
 description = "Stop the Next.js dev server (port 3000)"
@@ -103,4 +105,4 @@ run = "npx prisma db seed"
 
 [tasks.storybook]
 description = "Start Storybook dev server"
-run = "npm run storybook"
+run = "npx storybook dev -p 6006"

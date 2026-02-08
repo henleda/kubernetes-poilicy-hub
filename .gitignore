@@ -46,3 +46,7 @@ operator/collector
 
 *storybook.log
 storybook-static
+
+# Beads (local SQLite cache - JSONL data is tracked)
+.beads/*.db
+.beads/*.db-*
